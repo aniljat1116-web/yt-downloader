@@ -12,6 +12,23 @@ MAX_MINUTES = int(os.environ.get("MAX_MINUTES", "60"))  # refuse very long video
 SLOTS = threading.BoundedSemaphore(int(os.environ.get("MAX_JOBS", "2")))
 TTL = 15 * 60  # seconds before an unfetched file is deleted
 
+PROXY_URL = os.environ.get("PROXY_URL")            # e.g. http://user:pass@host:port
+COOKIES_SRC = os.environ.get("COOKIES_FILE")       # e.g. /etc/secrets/cookies.txt
+COOKIES = None
+if COOKIES_SRC and os.path.exists(COOKIES_SRC):    # copy: yt-dlp wants a writable file
+    COOKIES = os.path.join(tempfile.gettempdir(), "yt_cookies.txt")
+    shutil.copyfile(COOKIES_SRC, COOKIES)
+
+
+def base_opts():
+    o = {"quiet": True, "noplaylist": True}
+    if PROXY_URL:
+        o["proxy"] = PROXY_URL
+    if COOKIES:
+        o["cookiefile"] = COOKIES
+    return o
+
+
 # token -> (folder, file path, download name, created_at)
 READY = {}
 LOCK = threading.Lock()
@@ -67,8 +84,7 @@ def info():
     if not valid_url(url):
         return jsonify(error="Paste a full YouTube link, like https://youtu.be/…"), 400
     try:
-        with yt_dlp.YoutubeDL({"quiet": True, "noplaylist": True,
-                               "skip_download": True}) as ydl:
+        with yt_dlp.YoutubeDL({**base_opts(), "skip_download": True}) as ydl:
             d = ydl.extract_info(url, download=False)
     except Exception as e:
         return jsonify(error=friendly(e)), 422
@@ -91,7 +107,7 @@ def prepare():
     folder = None
     try:
         folder = tempfile.mkdtemp(prefix="ytdl_")
-        opts = {"quiet": True, "noplaylist": True,
+        opts = {**base_opts(),
                 "outtmpl": os.path.join(folder, "%(title).120B.%(ext)s")}
         if fmt == "m4a":   # original audio stream, no conversion, no ffmpeg needed
             opts["format"] = "bestaudio[ext=m4a]/bestaudio"

@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 .env
+cookies.txt
+yt_cookies.txt
 *.mp3
 *.m4a
 *.webm
