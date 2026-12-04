@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 import yt_dlp
+from yt_dlp.version import __version__ as YTDLP_VERSION
 
 app = Flask(__name__, static_folder="static")
 
@@ -22,15 +23,33 @@ if COOKIES_SRC and os.path.exists(COOKIES_SRC):    # copy: yt-dlp wants a writab
 
 def base_opts():
     o = {"quiet": True, "noplaylist": True,
-         "js_runtimes": {"node": {}}}   # JS runtime for YouTube challenges
-    clients = os.environ.get("YT_PLAYER_CLIENTS")  # optional, e.g. "default,tv"
-    if clients:
-        o["extractor_args"] = {"youtube": {"player_client": clients.split(",")}}
+         "js_runtimes": {"node": {}},      # JS runtime for YouTube challenges
+         "extractor_retries": 1,           # don't hammer YouTube on failure
+         "socket_timeout": 20}
+    yt = {}
+    if os.environ.get("YT_PLAYER_CLIENTS"):   # optional, e.g. "default,tv"
+        yt["player_client"] = os.environ["YT_PLAYER_CLIENTS"].split(",")
+    if os.environ.get("YT_FETCH_POT"):        # optional: auto | always | never
+        yt["fetch_pot"] = [os.environ["YT_FETCH_POT"]]
+    if yt:
+        o["extractor_args"] = {"youtube": yt}
     if PROXY_URL:
         o["proxy"] = PROXY_URL
     if COOKIES:
         o["cookiefile"] = COOKIES
     return o
+
+
+# After a bot-check or 429, stop calling YouTube for a while.
+# Retrying from the same blocked IP only makes the block worse.
+COOLDOWN = int(os.environ.get("BLOCK_COOLDOWN", "180"))
+BLOCKED_UNTIL = 0.0
+
+
+def cooling_down():
+    left = int(BLOCKED_UNTIL - time.time())
+    if left > 0:
+        return jsonify(error=f"YouTube is blocking this server. Not retrying for {left} more seconds."), 429
 
 
 # token -> (folder, file path, download name, created_at)
@@ -67,9 +86,13 @@ def valid_url(url: str) -> bool:
 def friendly(err: Exception) -> str:
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(err))
     print("yt-dlp error:", msg, flush=True)   # full error shows in Render > Logs
+    low = msg.lower()
+    if "not a bot" in low or "429" in low or "too many requests" in low:
+        global BLOCKED_UNTIL
+        BLOCKED_UNTIL = time.time() + COOLDOWN
     if "ffmpeg" in msg.lower():
         return "ffmpeg is not installed on the server, so MP3 conversion failed."
-    if "confirm you" in msg.lower() and "bot" in msg.lower():
+    if "not a bot" in low or "429" in low or "too many requests" in low:
         return "YouTube is blocking this server right now. Try again later."
     if "Private video" in msg or "Sign in" in msg:
         return "This video is private or needs a sign-in."
@@ -88,6 +111,8 @@ def info():
     url = (request.json or {}).get("url", "").strip()
     if not valid_url(url):
         return jsonify(error="Paste a full YouTube link, like https://youtu.be/…"), 400
+    if (c := cooling_down()):
+        return c
     try:
         with yt_dlp.YoutubeDL({**base_opts(), "skip_download": True}) as ydl:
             d = ydl.extract_info(url, download=False)
@@ -105,6 +130,8 @@ def prepare():
     url, fmt = body.get("url", "").strip(), body.get("format", "mp3")
     if not valid_url(url):
         return jsonify(error="Invalid YouTube link."), 400
+    if (c := cooling_down()):
+        return c
 
     sweep()
     if not SLOTS.acquire(blocking=False):
@@ -134,6 +161,30 @@ def prepare():
     with LOCK:
         READY[token] = (folder, os.path.join(folder, name), name, time.time())
     return jsonify(token=token, filename=name)
+
+
+@app.get("/api/diag")
+def diag():
+    import subprocess, urllib.request
+    from importlib import metadata
+    out = {"yt_dlp": YTDLP_VERSION, "proxy_set": bool(PROXY_URL),
+           "cookies_set": bool(COOKIES),
+           "cooldown_seconds_left": max(0, int(BLOCKED_UNTIL - time.time()))}
+    try:
+        out["node"] = subprocess.run(["node", "--version"], capture_output=True,
+                                     text=True, timeout=5).stdout.strip()
+    except Exception as e:
+        out["node"] = f"missing: {e}"
+    try:
+        out["pot_plugin"] = metadata.version("bgutil-ytdlp-pot-provider")
+    except Exception:
+        out["pot_plugin"] = "not installed"
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:4416/ping", timeout=3) as r:
+            out["pot_server"] = r.read().decode()[:200]
+    except Exception as e:
+        out["pot_server"] = f"not reachable: {e}"
+    return jsonify(out)
 
 
 @app.get("/api/file/<token>")
