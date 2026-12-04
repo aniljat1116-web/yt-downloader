@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip Fetch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#eef1f6; --surface:#ffffff; --ink:#141b2d; --muted:#5b6579;
+    --line:#cfd6e4; --accent:#2f4bff; --accent-ink:#ffffff; --err:#b42318;
+    --display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+    --body:"Figtree","Segoe UI",system-ui,sans-serif;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#0f1420;--surface:#171e2e;--ink:#eef1f8;--muted:#9aa5bd;
+          --line:#2a3550;--accent:#7c8cff;--accent-ink:#0f1420;--err:#ff8a80}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);
+       font:400 1rem/1.5 var(--body);display:grid;place-items:center;padding:24px}
+  main{width:100%;max-width:640px}
+  h1{font:800 clamp(2.6rem,9vw,4.5rem)/.95 var(--display);letter-spacing:-.03em;margin:0 0 12px}
+  .lede{color:var(--muted);margin:0 0 28px;max-width:44ch}
+  form{display:flex;gap:8px}
+  input[type=url]{flex:1;min-width:0;padding:14px 16px;font:inherit;color:var(--ink);
+       background:var(--surface);border:2px solid var(--line);border-radius:10px}
+  input:focus,select:focus,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  button{font:600 1rem var(--body);padding:14px 20px;border:0;border-radius:10px;
+       background:var(--accent);color:var(--accent-ink);cursor:pointer}
+  button:disabled{opacity:.55;cursor:progress}
+  #msg{min-height:1.5em;margin:12px 2px;color:var(--muted)}
+  #msg.err{color:var(--err)}
+  .card{display:none;background:var(--surface);border:2px solid var(--line);
+        border-radius:14px;overflow:hidden;margin-top:8px}
+  .card.show{display:block}
+  .card img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--line)}
+  .meta{padding:16px 18px 6px}
+  .meta h2{font:800 1.25rem/1.25 var(--display);margin:0 0 4px}
+  .meta p{margin:0;color:var(--muted);font-size:.95rem}
+  .row{display:flex;gap:8px;padding:14px 18px 18px}
+  select{flex:1;min-width:0;padding:13px 14px;font:inherit;color:var(--ink);
+         background:var(--bg);border:2px solid var(--line);border-radius:10px}
+  small{display:block;margin-top:28px;color:var(--muted);font-size:.85rem;max-width:60ch}
+  @media (max-width:480px){form,.row{flex-direction:column}}
+  @media (prefers-reduced-motion:no-preference){button{transition:transform .1s}button:active{transform:scale(.98)}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Clip Fetch</h1>
+  <p class="lede">Paste a YouTube link and save its audio to your device.</p>
+
+  <form id="f">
+    <input id="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" aria-label="YouTube link" autofocus>
+    <button id="go">Find audio</button>
+  </form>
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <section class="card" id="card">
+    <img id="thumb" alt="">
+    <div class="meta"><h2 id="title"></h2><p id="sub"></p></div>
+    <div class="row">
+      <select id="format" aria-label="Format"><option value="mp3" selected>MP3 (works everywhere)</option><option value="m4a">M4A (original quality, faster)</option></select>
+      <button id="dl">Download</button>
+    </div>
+  </section>
+
+  <small>Only download audio you own, that are licensed for reuse, or that you otherwise have permission to save. Downloading may breach YouTube's Terms of Service.</small>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const msg = (t, err=false) => { $("msg").textContent = t; $("msg").className = err ? "err" : ""; };
+const fmt = s => s ? `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}` : "";
+
+async function post(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if(!r.ok) throw new Error(j.error || "Something went wrong.");
+  return j;
+}
+
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("card").classList.remove("show");
+  $("go").disabled = true; msg("Looking up the video…");
+  try{
+    const d = await post("/api/info", {url:$("url").value});
+    $("thumb").src = d.thumbnail || "";
+    $("title").textContent = d.title;
+    $("sub").textContent = [d.channel, fmt(d.duration)].filter(Boolean).join(" · ");
+    $("card").classList.add("show"); msg("");
+  }catch(err){ msg(err.message, true); }
+  $("go").disabled = false;
+});
+
+$("dl").addEventListener("click", async () => {
+  $("dl").disabled = true; msg("Preparing your file. Longer videos can take a minute…");
+  try{
+    const d = await post("/api/prepare", {url:$("url").value, format:$("format").value});
+    msg("Done. Your download is starting.");
+    window.location.href = "/api/file/" + d.token;
+  }catch(err){ msg(err.message, true); }
+  $("dl").disabled = false;
+});
+</script>
+</body>
+</html>

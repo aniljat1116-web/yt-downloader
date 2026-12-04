@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: clip-fetch
+    runtime: docker
+    plan: free
+    envVars:
+      - key: APP_PASSWORD
+        sync: false        # you'll be asked to enter this in the Render dashboard
+      - key: MAX_JOBS
+        value: "1"
