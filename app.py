@@ -21,7 +21,11 @@ if COOKIES_SRC and os.path.exists(COOKIES_SRC):    # copy: yt-dlp wants a writab
 
 
 def base_opts():
-    o = {"quiet": True, "noplaylist": True}
+    o = {"quiet": True, "noplaylist": True,
+         "js_runtimes": {"node": {}}}   # JS runtime for YouTube challenges
+    clients = os.environ.get("YT_PLAYER_CLIENTS")  # optional, e.g. "default,tv"
+    if clients:
+        o["extractor_args"] = {"youtube": {"player_client": clients.split(",")}}
     if PROXY_URL:
         o["proxy"] = PROXY_URL
     if COOKIES:
@@ -62,6 +66,7 @@ def valid_url(url: str) -> bool:
 
 def friendly(err: Exception) -> str:
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(err))
+    print("yt-dlp error:", msg, flush=True)   # full error shows in Render > Logs
     if "ffmpeg" in msg.lower():
         return "ffmpeg is not installed on the server, so MP3 conversion failed."
     if "confirm you" in msg.lower() and "bot" in msg.lower():
